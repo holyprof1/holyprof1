@@ -1,7 +1,7 @@
 name: Swipe Refresh Android APK
 on:
   push:
-    branches: [swipe-refresh-android]
+    branches: [swipe-refresh-android, 'fix/swipe-refresh-overlay-accessibility']
 jobs:
   build:
     runs-on: ubuntu-latest
