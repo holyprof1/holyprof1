@@ -31,7 +31,7 @@ final class ServiceDiagnostics {
     static String report(Context c, boolean permission, boolean connected) {
         SharedPreferences p = prefs(c);
         StringBuilder b = new StringBuilder();
-        b.append("Swipe Refresh 1.6\nAndroid API: ").append(Build.VERSION.SDK_INT)
+        b.append("Swipe Refresh 1.7\nAndroid API: ").append(Build.VERSION.SDK_INT)
             .append("\nAccessibility permission: ").append(permission ? "Enabled" : "Off")
             .append("\nService connected: ").append(connected ? "Yes" : "No")
             .append("\nLast service event: ").append(p.getString("event", "None"))

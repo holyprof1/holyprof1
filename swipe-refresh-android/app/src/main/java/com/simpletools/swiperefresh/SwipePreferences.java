@@ -8,6 +8,8 @@ final class SwipePreferences {
     static final String KEY_NEXT_DUE_MS = "next_due_ms";
     static final String KEY_LAST_RESULT = "last_result";
     static final String KEY_OVERLAY_HIDDEN = "overlay_hidden";
+    static final String KEY_OVERLAY_X = "overlay_x_fraction";
+    static final String KEY_OVERLAY_Y = "overlay_y_fraction";
     private SwipePreferences() {}
     static SharedPreferences get(Context c) {
         return c.getSharedPreferences("swipe_options", Context.MODE_PRIVATE);

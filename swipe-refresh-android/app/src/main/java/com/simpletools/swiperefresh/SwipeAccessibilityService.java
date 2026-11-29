@@ -5,6 +5,13 @@ import android.accessibilityservice.GestureDescription;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Rect;
+import android.os.Build;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+import android.view.WindowInsets;
+import android.view.WindowMetrics;
 import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.Typeface;
@@ -32,6 +39,8 @@ public class SwipeAccessibilityService extends AccessibilityService {
     private WindowManager windowManager;
     private View overlay;
     private TextView timerLabel;
+    private WindowManager.LayoutParams overlayParams;
+    private boolean dragging;
     private boolean connected;
     private boolean overlayFailed;
     private static final String TAG = "SwipeRefresh";
@@ -207,7 +216,7 @@ public class SwipeAccessibilityService extends AccessibilityService {
         timerLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         timerLabel.setText("↓ 00:05");
         pill.addView(timerLabel);
-        timerLabel.setOnClickListener(v -> {
+        View.OnClickListener openControls = v -> {
             Intent intent = new Intent(this, MainActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             try {
@@ -215,7 +224,12 @@ public class SwipeAccessibilityService extends AccessibilityService {
             } catch (RuntimeException failure) {
                 recordFailure("Open timer controls", failure);
             }
-        });
+        };
+        timerLabel.setOnClickListener(openControls);
+        pill.setOnClickListener(openControls);
+        View.OnTouchListener dragListener = createDragListener();
+        timerLabel.setOnTouchListener(dragListener);
+        pill.setOnTouchListener(dragListener);
         TextView hide = new TextView(this);
         hide.setText("  ×");
         hide.setTextSize(21);
@@ -235,12 +249,24 @@ public class SwipeAccessibilityService extends AccessibilityService {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             android.graphics.PixelFormat.TRANSLUCENT
         );
-        lp.gravity = Gravity.TOP | Gravity.RIGHT;
-        lp.x = dp(10);
-        lp.y = dp(58);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        if (Build.VERSION.SDK_INT >= 30) lp.setFitInsetsTypes(0);
+        if (Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        pill.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        Rect bounds = movementBounds(pill.getMeasuredWidth(), pill.getMeasuredHeight());
+        lp.x = positionX(bounds);
+        lp.y = positionY(bounds);
         try {
             windowManager.addView(pill, lp);
             overlay = pill;
+            overlayParams = lp;
+            pill.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if ((r-l != or-ol || b-t != ob-ot) && !dragging) {
+                    handler.post(() -> { if (overlay == pill && !dragging) restoreOverlayPosition(); });
+                }
+            });
             handler.removeCallbacks(countdownTick);
             handler.post(countdownTick);
         } catch (RuntimeException e) {
@@ -249,6 +275,144 @@ public class SwipeAccessibilityService extends AccessibilityService {
             timerLabel = null;
             recordFailure("Attach floating timer", e);
         }
+    }
+
+    // Coordinates use the full display origin; bounds exclude system bars/cutouts.
+    private Rect movementBounds(int width, int height) {
+        DisplayMetrics m = new DisplayMetrics();
+        windowManager.getDefaultDisplay().getRealMetrics(m);
+        int left = 0, top = 0, right = m.widthPixels, bottom = m.heightPixels;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowMetrics metrics = windowManager.getMaximumWindowMetrics();
+            android.graphics.Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            left = insets.left; top = insets.top;
+            right = metrics.getBounds().width() - insets.right;
+            bottom = metrics.getBounds().height() - insets.bottom;
+        } else if (overlay != null && overlay.getRootWindowInsets() != null) {
+            WindowInsets insets = overlay.getRootWindowInsets();
+            left = insets.getStableInsetLeft(); top = insets.getStableInsetTop();
+            right -= insets.getStableInsetRight(); bottom -= insets.getStableInsetBottom();
+            if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                left = Math.max(left, cutout.getSafeInsetLeft());
+                top = Math.max(top, cutout.getSafeInsetTop());
+                right = Math.min(right, m.widthPixels - cutout.getSafeInsetRight());
+                bottom = Math.min(bottom, m.heightPixels - cutout.getSafeInsetBottom());
+            }
+        }
+        return new Rect(left, top, Math.max(left, right - width), Math.max(top, bottom - height));
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private static int fromFraction(float fraction, int min, int max) {
+        return clamp(min + Math.round(Math.max(0f, Math.min(1f, fraction)) * (max-min)), min, max);
+    }
+
+    private static float toFraction(int value, int min, int max) {
+        return max == min ? 0f : (clamp(value, min, max) - min) / (float)(max-min);
+    }
+
+    private int positionX(Rect bounds) {
+        return SwipePreferences.get(this).contains(SwipePreferences.KEY_OVERLAY_X)
+            ? fromFraction(SwipePreferences.get(this).getFloat(SwipePreferences.KEY_OVERLAY_X, 1f), bounds.left, bounds.right)
+            : clamp(bounds.right - dp(10), bounds.left, bounds.right);
+    }
+
+    private int positionY(Rect bounds) {
+        return SwipePreferences.get(this).contains(SwipePreferences.KEY_OVERLAY_Y)
+            ? fromFraction(SwipePreferences.get(this).getFloat(SwipePreferences.KEY_OVERLAY_Y, 0f), bounds.top, bounds.bottom)
+            : clamp(dp(58), bounds.top, bounds.bottom);
+    }
+
+    private void moveOverlay(int x, int y) {
+        if (overlay == null || overlayParams == null || windowManager == null) return;
+        Rect bounds = movementBounds(overlay.getWidth(), overlay.getHeight());
+        int nx = clamp(x, bounds.left, bounds.right), ny = clamp(y, bounds.top, bounds.bottom);
+        if (nx == overlayParams.x && ny == overlayParams.y) return;
+        overlayParams.x = nx; overlayParams.y = ny;
+        try {
+            windowManager.updateViewLayout(overlay, overlayParams);
+        } catch (RuntimeException failure) {
+            recordFailure("Move floating timer", failure);
+            overlayFailed = true;
+            removeOverlay();
+        }
+    }
+
+    private void restoreOverlayPosition() {
+        if (overlay == null || overlayParams == null || dragging) return;
+        try {
+            Rect bounds = movementBounds(overlay.getWidth(), overlay.getHeight());
+            moveOverlay(positionX(bounds), positionY(bounds));
+        } catch (RuntimeException failure) {
+            recordFailure("Restore floating timer position", failure);
+        }
+    }
+
+    private void saveOverlayPosition() {
+        if (overlay == null || overlayParams == null) return;
+        Rect b = movementBounds(overlay.getWidth(), overlay.getHeight());
+        SwipePreferences.get(this).edit()
+            .putFloat(SwipePreferences.KEY_OVERLAY_X, toFraction(overlayParams.x, b.left, b.right))
+            .putFloat(SwipePreferences.KEY_OVERLAY_Y, toFraction(overlayParams.y, b.top, b.bottom))
+            .apply();
+    }
+
+    private View.OnTouchListener createDragListener() {
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        return new View.OnTouchListener() {
+            float startX, startY;
+            int initialX, initialY;
+            boolean moved, cancelled;
+            @Override public boolean onTouch(View v, MotionEvent event) {
+                if (overlayParams == null) return false;
+                try {
+                    switch (event.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            startX = event.getRawX(); startY = event.getRawY();
+                            initialX = overlayParams.x; initialY = overlayParams.y;
+                            moved = false; cancelled = false; dragging = false;
+                            return true;
+                        case MotionEvent.ACTION_MOVE:
+                            if (cancelled) return true;
+                            float dx = event.getRawX() - startX, dy = event.getRawY() - startY;
+                            if (!moved && dx*dx + dy*dy > (float)slop*slop) {
+                                moved = true; dragging = true;
+                            }
+                            if (moved) moveOverlay(initialX + Math.round(dx), initialY + Math.round(dy));
+                            return true;
+                        case MotionEvent.ACTION_POINTER_DOWN:
+                            if (moved) saveOverlayPosition();
+                            cancelled = true; dragging = false;
+                            return true;
+                        case MotionEvent.ACTION_UP:
+                            if (moved && !cancelled) saveOverlayPosition();
+                            dragging = false;
+                            if (!moved && !cancelled) v.performClick();
+                            return true;
+                        case MotionEvent.ACTION_CANCEL:
+                            if (moved && !cancelled) saveOverlayPosition();
+                            dragging = false; cancelled = true;
+                            return true;
+                        default: return true;
+                    }
+                } catch (RuntimeException failure) {
+                    dragging = false; cancelled = true;
+                    recordFailure("Floating timer touch", failure);
+                    return true;
+                }
+            }
+        };
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        dragging = false;
+        handler.post(this::restoreOverlayPosition);
     }
 
     private void updateOverlayText() {
@@ -264,7 +428,9 @@ public class SwipeAccessibilityService extends AccessibilityService {
             try { windowManager.removeView(overlay); } catch (RuntimeException ignored) { }
         }
         overlay = null;
+        overlayParams = null;
         timerLabel = null;
+        dragging = false;
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }

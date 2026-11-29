@@ -1,4 +1,4 @@
-# Swipe Refresh v1.6 — Android
+# Swipe Refresh v1.7 — Android
 
 A simple user-authorized gesture timer, not connected to any specific app. It does not read window contents, active app names, or account data. It requires no internet permission.
 
@@ -15,3 +15,6 @@ The service reschedules after Android reconnects it, including after device rebo
 
 ## Service diagnostics and guarded callbacks
 Version 1.6 records the latest lifecycle event and handled exception locally. Gesture and overlay operations are guarded so a recoverable Android window/gesture error does not necessarily crash the whole service. A failed overlay is not retried repeatedly; it can be restored explicitly. Stale callbacks are removed on disconnect. The diagnostics dialog displays this app's own historical process exit reasons on Android 11+ and can copy a report at the user's request. No screen content, package inspection, networking or permission bypass. The exact prior phone malfunction cannot be confirmed without device diagnostics. Build success alone does not establish 24-hour stability.
+
+## Version 1.7 — movable timer and clearer accessibility status
+Drag the floating countdown (or its surrounding padding) to move it; a short tap still opens controls, and × still hides it. The position is saved as fractions of the available display area and clamped after orientation changes. The overlay is non-focusable and does not consume touches outside its own bounds. START only opens Android Accessibility Settings when the service is not connected and neither enabled-service check finds the permission. If already enabled but not connected, the screen shows a reconnecting state and updates automatically; tap START once ready. STOP remains available during disconnection. No silent permission changes, screen-content access, or changes to gesture timing. Real-device verification is still required.
