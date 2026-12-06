@@ -1,4 +1,4 @@
-# Swipe Refresh v1.7 — Android
+# Swipe Refresh v1.8 — Android
 
 A simple user-authorized gesture timer, not connected to any specific app. It does not read window contents, active app names, or account data. It requires no internet permission.
 
@@ -18,3 +18,18 @@ Version 1.6 records the latest lifecycle event and handled exception locally. Ge
 
 ## Version 1.7 — movable timer and clearer accessibility status
 Drag the floating countdown (or its surrounding padding) to move it; a short tap still opens controls, and × still hides it. The position is saved as fractions of the available display area and clamped after orientation changes. The overlay is non-focusable and does not consume touches outside its own bounds. START only opens Android Accessibility Settings when the service is not connected and neither enabled-service check finds the permission. If already enabled but not connected, the screen shows a reconnecting state and updates automatically; tap START once ready. STOP remains available during disconnection. No silent permission changes, screen-content access, or changes to gesture timing. Real-device verification is still required.
+
+## Version 1.8 — accessibility status and recovery diagnostics
+
+The Accessibility settings shortcut remains visible regardless of permission or connection state. The two platform permission readings and the live service connection are displayed separately; a failed read is not interpreted as a revoked permission. START opens settings only on a confirmed OFF reading; when the state is unknown or Android has not connected an enabled service, the user can open settings explicitly and retry when ready. STOP clears the saved deadline even if disconnected. The existing Android-managed reconnection preserves a valid pending deadline; stale queued START/STOP actions are removed. Diagnostics retain the last disconnect and reconnect separately and show the current timer request and permission sources. No new permissions, no change to package identity, gesture timing, or Android security controls.
+
+### Device regression checklist (not yet executed)
+- Fresh install: verify permanent Accessibility settings button and grant permission manually; confirm Connected and Ready.
+- Start, press Home, reopen: confirm timer remains active and settings shortcut remains visible.
+- Start, dismiss the activity from Recents, reopen: check status and diagnostics; if Android disconnected it, confirm distinct permission/connection readings and recovery when Android reconnects.
+- Stop while disconnected: confirm saved timer deadline is cleared and reconnect does not restart it.
+- Disable accessibility in Android settings: confirm the app does not silently re-enable permission; re-enable manually if desired.
+- Check screen-off behavior and confirm no gestures while locked. Check movable overlay and hidden state.
+- On MIUI, compare normal battery settings with user-selected No restrictions; capture diagnostics if a disconnect persists.
+
+Android controls service binding. A normal app cannot guarantee reconnection after force-stop or permission revocation. No real-device stability claim is made until the above tests pass.

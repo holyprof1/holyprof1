@@ -84,7 +84,7 @@ public class SwipeAccessibilityService extends AccessibilityService {
         connected = true;
         overlayFailed = false;
         live = new WeakReference<>(this);
-        ServiceDiagnostics.event(this, "Connected");
+        ServiceDiagnostics.connection(this, "Connected", true);
         if (SwipePreferences.running(this)) {
             long remain = SwipePreferences.get(this).getLong(SwipePreferences.KEY_NEXT_DUE_MS, 0L)
                 - System.currentTimeMillis();
@@ -103,16 +103,16 @@ public class SwipeAccessibilityService extends AccessibilityService {
     static boolean startByUser() {
         SwipeAccessibilityService service = live.get();
         if (service == null || !service.connected) return false;
-        service.handler.post(() -> {
-            service.overlayFailed = false;
-            service.schedule(10000L);
-        });
+        // MainActivity and the accessibility service use the same main looper.
+        // Apply the explicit START synchronously to avoid stale queued actions.
+        service.overlayFailed = false;
+        service.schedule(10000L);
         return true;
     }
 
     static void stopByUser() {
         SwipeAccessibilityService service = live.get();
-        if (service != null) service.handler.post(service::cancel);
+        if (service != null) service.cancel();
     }
 
     static void syncOverlay() {
@@ -136,7 +136,8 @@ public class SwipeAccessibilityService extends AccessibilityService {
 
     private void schedule(long delayMs) {
         handler.removeCallbacks(periodicSwipe);
-        if (!connected || !SwipePreferences.running(this)) { cancel(); return; }
+        if (!SwipePreferences.running(this)) { cancel(); return; }
+        if (!connected) { removeOverlay(); return; }
         long delay = Math.max(1500L, delayMs);
         SwipePreferences.get(this).edit()
             .putLong(SwipePreferences.KEY_NEXT_DUE_MS, System.currentTimeMillis() + delay)
@@ -448,7 +449,7 @@ public class SwipeAccessibilityService extends AccessibilityService {
         handler.removeCallbacksAndMessages(null);
         removeOverlay();
         if (live.get() == this) live = new WeakReference<>(null);
-        ServiceDiagnostics.event(this, reason);
+        ServiceDiagnostics.connection(this, reason, false);
     }
 
     @Override public boolean onUnbind(Intent intent) {

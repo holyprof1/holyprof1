@@ -21,6 +21,17 @@ final class ServiceDiagnostics {
         prefs(c).edit().putString("event", event)
             .putLong("event_time", System.currentTimeMillis()).apply();
     }
+    static void connection(Context c, String event, boolean connected) {
+        long now = System.currentTimeMillis();
+        SharedPreferences.Editor edit = prefs(c).edit()
+            .putString("event", event).putLong("event_time", now);
+        if (connected) {
+            edit.putLong("connected_time", now);
+        } else {
+            edit.putString("disconnect_event", event).putLong("disconnect_time", now);
+        }
+        edit.apply();
+    }
     static void failure(Context c, String operation, RuntimeException error) {
         prefs(c).edit().putString("error", operation + ": " + error.getClass().getSimpleName())
             .putLong("error_time", System.currentTimeMillis()).apply();
@@ -28,12 +39,19 @@ final class ServiceDiagnostics {
     private static String date(long t) {
         return t <= 0 ? "Not recorded" : DateFormat.getDateTimeInstance().format(new Date(t));
     }
-    static String report(Context c, boolean permission, boolean connected) {
+    static String report(Context c, String permission, String sources, boolean connected) {
         SharedPreferences p = prefs(c);
         StringBuilder b = new StringBuilder();
-        b.append("Swipe Refresh 1.7\nAndroid API: ").append(Build.VERSION.SDK_INT)
-            .append("\nAccessibility permission: ").append(permission ? "Enabled" : "Off")
+        b.append("Swipe Refresh 1.8\nAndroid API: ").append(Build.VERSION.SDK_INT)
+            .append("\nDevice: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+            .append("\nAccessibility permission: ").append(permission)
+            .append("\nPermission sources: ").append(sources)
             .append("\nService connected: ").append(connected ? "Yes" : "No")
+            .append("\nTimer requested: ").append(SwipePreferences.running(c) ? "Yes" : "No")
+            .append("\nNext scheduled time: ").append(date(SwipePreferences.get(c).getLong(SwipePreferences.KEY_NEXT_DUE_MS, 0L)))
+            .append("\nLast connected: ").append(date(p.getLong("connected_time", 0)))
+            .append("\nLast disconnect: ").append(p.getString("disconnect_event", "None"))
+            .append(" — ").append(date(p.getLong("disconnect_time", 0)))
             .append("\nLast service event: ").append(p.getString("event", "None"))
             .append("\nEvent time: ").append(date(p.getLong("event_time", 0)))
             .append("\nLast handled error: ").append(p.getString("error", "None"))

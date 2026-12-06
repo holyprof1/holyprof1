@@ -39,7 +39,7 @@ public class MainActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(245, 248, 255);
     private static final int LIGHTBLUE = Color.rgb(231, 238, 255);
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private TextView status, countdown, lastSwipe, permissionHint;
+    private TextView status, countdown, lastSwipe, permissionHint, permissionStatus, connectionStatus;
     private Button action, showTimerButton;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -148,15 +148,29 @@ public class MainActivity extends Activity {
         page.addView(report, rep);
         status = text("● Ready", 17, NAVY, true);
         report.addView(status);
+        permissionStatus = text("Accessibility permission: checking", 14, NAVY, false);
+        permissionStatus.setPadding(0, dp(7), 0, 0);
+        report.addView(permissionStatus);
+        connectionStatus = text("Service connection: checking", 14, NAVY, false);
+        connectionStatus.setPadding(0, dp(4), 0, 0);
+        report.addView(connectionStatus);
         countdown = text("Not started", 14, NAVY, false);
         countdown.setPadding(0, dp(7), 0, 0);
         report.addView(countdown);
         lastSwipe = text("Last swipe: —", 13, MUTED, false);
         lastSwipe.setPadding(0, dp(7), 0, 0);
         report.addView(lastSwipe);
-        permissionHint = text("Accessibility is off. Tap START to open Android Settings.", 13, Color.rgb(148, 71, 36), true);
+        permissionHint = text("Checking accessibility status…", 13, Color.rgb(148, 71, 36), true);
         permissionHint.setPadding(0, dp(15), 0, 0);
         page.addView(permissionHint);
+
+        Button accessibilitySettings = choiceButton("Accessibility settings");
+        accessibilitySettings.setTextColor(BLUE);
+        accessibilitySettings.setBackground(rounded(Color.WHITE, 13, Color.rgb(224, 230, 242)));
+        LinearLayout.LayoutParams accessibilityParams = new LinearLayout.LayoutParams(-1, dp(49));
+        accessibilityParams.topMargin = dp(13);
+        page.addView(accessibilitySettings, accessibilityParams);
+        accessibilitySettings.setOnClickListener(v -> openAccessibilitySettings());
 
         Button batterySettings = choiceButton("Battery settings");
         batterySettings.setTextColor(BLUE);
@@ -178,7 +192,8 @@ public class MainActivity extends Activity {
         dp.topMargin = dp(8);
         page.addView(diagnostics, dp);
         diagnostics.setOnClickListener(v -> {
-            String reportText = ServiceDiagnostics.report(this, isAccessibilityEnabled(),
+            PermissionReading reading = readAccessibilityPermission();
+            String reportText = ServiceDiagnostics.report(this, reading.label(), reading.details(),
                 SwipeAccessibilityService.isReady());
             new AlertDialog.Builder(this).setTitle("Service diagnostics")
                 .setMessage(reportText)
@@ -212,17 +227,19 @@ public class MainActivity extends Activity {
 
     private void onAction() {
         if (SwipePreferences.running(this)) {
-            SwipePreferences.get(this).edit().putBoolean(SwipePreferences.KEY_ENABLED, false).apply();
+            SwipePreferences.get(this).edit().putBoolean(SwipePreferences.KEY_ENABLED, false)
+                .remove(SwipePreferences.KEY_NEXT_DUE_MS).apply();
             SwipeAccessibilityService.stopByUser();
             refreshStatus();
             return;
         }
         if (!SwipeAccessibilityService.isReady()) {
-            if (!isAccessibilityEnabled()) {
-                Toast.makeText(this, "Enable Swipe Refresh Accessibility once", Toast.LENGTH_LONG).show();
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            PermissionReading reading = readAccessibilityPermission();
+            if (reading.isOff()) {
+                Toast.makeText(this, "Enable Swipe Refresh in Accessibility settings", Toast.LENGTH_LONG).show();
+                openAccessibilitySettings();
             } else {
-                Toast.makeText(this, "Accessibility is already enabled. Waiting for Android to connect; try START again when ready.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Service not connected. Check the status and diagnostics; try START again when ready.", Toast.LENGTH_LONG).show();
             }
             refreshStatus();
             return;
@@ -230,6 +247,7 @@ public class MainActivity extends Activity {
         SwipePreferences.get(this).edit()
             .putBoolean(SwipePreferences.KEY_ENABLED, true)
             .putBoolean(SwipePreferences.KEY_OVERLAY_HIDDEN, false)
+            .remove(SwipePreferences.KEY_NEXT_DUE_MS)
             .putString(SwipePreferences.KEY_LAST_RESULT, "First swipe in 10 seconds")
             .apply();
         if (!SwipeAccessibilityService.startByUser()) {
@@ -247,24 +265,25 @@ public class MainActivity extends Activity {
 
     private void refreshStatus() {
         if (status == null) return;
-        boolean enabled = isAccessibilityEnabled();
+        PermissionReading reading = readAccessibilityPermission();
         boolean ready = SwipeAccessibilityService.isReady();
         boolean running = SwipePreferences.running(this);
         action.setText(running ? "■  STOP" : "▶  START");
         action.setBackground(rounded(running ? NAVY : BLUE, 16, 0));
         status.setText(ready ? (running ? "● Running" : "● Ready to start") :
-            enabled ? "● Accessibility reconnecting" : "● Accessibility disabled");
-        permissionHint.setVisibility(ready ? View.GONE : View.VISIBLE);
-        permissionHint.setText(enabled ? "Accessibility is enabled. Waiting for Android to connect. Status updates automatically; see Service diagnostics if it persists." :
-            "Accessibility is off. Enable it in Android Settings.");
-        permissionHint.setOnClickListener(!ready && !enabled
-            ? v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) : null);
-        permissionHint.setClickable(!ready && !enabled);
+            reading.isOff() ? "● Accessibility disabled" : "● Waiting for service");
+        permissionStatus.setText("Accessibility permission: " + reading.label());
+        connectionStatus.setText("Service connection: " + (ready ? "Connected" : "Disconnected"));
+        permissionHint.setVisibility(ready && !reading.isOff() ? View.GONE : View.VISIBLE);
+        permissionHint.setText(ready ? "Android permission readings disagree with the live connection. Check settings if this persists." :
+            reading.isOff() ? "Enable Swipe Refresh in Accessibility settings." :
+            reading.isEnabled() ? "Permission is already enabled. Android has not connected the service. Check Service diagnostics and battery settings if this persists." :
+            "Permission status cannot be verified. Check Accessibility settings and Service diagnostics.");
         boolean hidden = SwipePreferences.get(this).getBoolean(SwipePreferences.KEY_OVERLAY_HIDDEN, false);
         showTimerButton.setVisibility(running && hidden ? View.VISIBLE : View.GONE);
         long nextAt = SwipePreferences.get(this).getLong(SwipePreferences.KEY_NEXT_DUE_MS, 0L);
         if (running && !ready) {
-            countdown.setText(enabled ? "Waiting for Android to reconnect the service" : "Paused — accessibility is disabled");
+            countdown.setText(reading.isOff() ? "Paused — accessibility is disabled" : "Waiting for Android to reconnect the service");
         } else if (running && nextAt > 0L) {
             long remaining = Math.max(0L, (nextAt - System.currentTimeMillis() + 999L) / 1000L);
             countdown.setText(String.format(Locale.getDefault(),
@@ -281,34 +300,75 @@ public class MainActivity extends Activity {
             (result.isEmpty() ? "Last swipe: none yet" : result));
     }
 
-    private boolean isAccessibilityEnabled() {
+    private void openAccessibilitySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (RuntimeException failure) {
+            ServiceDiagnostics.failure(this, "Open accessibility settings", failure);
+            Toast.makeText(this, "Open Accessibility manually in Android Settings.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // Two independent platform readings. A missing/failed reading is not OFF.
+    private static final class PermissionReading {
+        final Boolean manager, secure;
+        PermissionReading(Boolean manager, Boolean secure) {
+            this.manager = manager;
+            this.secure = secure;
+        }
+        boolean isEnabled() { return Boolean.TRUE.equals(manager) || Boolean.TRUE.equals(secure); }
+        boolean isOff() { return Boolean.FALSE.equals(manager) && Boolean.FALSE.equals(secure); }
+        String label() {
+            if (isEnabled()) {
+                return Boolean.FALSE.equals(manager) || Boolean.FALSE.equals(secure)
+                    ? "Enabled (system readings differ)" : "Enabled";
+            }
+            return isOff() ? "Off" : "Unknown";
+        }
+        String details() { return "Manager: " + source(manager) + "; secure list: " + source(secure); }
+        private static String source(Boolean value) {
+            return value == null ? "Unavailable" : value ? "Enabled" : "Off";
+        }
+    }
+
+    private PermissionReading readAccessibilityPermission() {
         ComponentName wanted = new ComponentName(this, SwipeAccessibilityService.class);
-        // The platform manager and secure list may update at different times.
-        // Treat either positive match as enabled; a live service is checked separately.
+        Boolean managerEnabled = null;
+        Boolean secureEnabled = null;
         try {
             AccessibilityManager manager = (AccessibilityManager)getSystemService(Context.ACCESSIBILITY_SERVICE);
             if (manager != null) {
+                managerEnabled = false;
                 for (AccessibilityServiceInfo info : manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
                     if (info.getResolveInfo() != null && info.getResolveInfo().serviceInfo != null) {
                         android.content.pm.ServiceInfo serviceInfo = info.getResolveInfo().serviceInfo;
-                        if (wanted.equals(new ComponentName(serviceInfo.packageName, serviceInfo.name))) return true;
+                        if (wanted.equals(new ComponentName(serviceInfo.packageName, serviceInfo.name))) {
+                            managerEnabled = true;
+                            break;
+                        }
                     }
-                    if (wanted.equals(ComponentName.unflattenFromString(info.getId() == null ? "" : info.getId()))) return true;
+                    if (wanted.equals(ComponentName.unflattenFromString(info.getId() == null ? "" : info.getId()))) {
+                        managerEnabled = true;
+                        break;
+                    }
                 }
             }
-        } catch (RuntimeException ignored) { /* Fall back to secure settings. */ }
-        String services;
+        } catch (RuntimeException ignored) { managerEnabled = null; }
         try {
-            services = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        } catch (RuntimeException ignored) { return false; }
-        if (TextUtils.isEmpty(services)) return false;
-        TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
-        splitter.setString(services);
-        for (String service : splitter) {
-            ComponentName candidate = ComponentName.unflattenFromString(service);
-            if (wanted.equals(candidate)) return true;
-        }
-        return false;
+            String services = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (services != null) {
+                secureEnabled = false;
+                TextUtils.SimpleStringSplitter splitter = new TextUtils.SimpleStringSplitter(':');
+                splitter.setString(services);
+                for (String service : splitter) {
+                    if (wanted.equals(ComponentName.unflattenFromString(service))) {
+                        secureEnabled = true;
+                        break;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) { secureEnabled = null; }
+        return new PermissionReading(managerEnabled, secureEnabled);
     }
 
     private Button choiceButton(String label) {
